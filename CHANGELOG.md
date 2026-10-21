@@ -2,6 +2,10 @@
 
 ## 2.4.1 (unreleased)
 
+### Bug Fixes
+
+- `devenv shell` no longer reloads in an endless loop, and configurations that read the project directory (such as `lib.fileset.fromSource ./.`) no longer rebuild on every run because of files devenv writes under `.devenv/`. Changes to files in `.devenv/state/` still trigger a reload.
+
 ## 2.4.0 (2026-09-24)
 
 ### Bug Fixes
