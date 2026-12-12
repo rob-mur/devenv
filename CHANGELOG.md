@@ -2,6 +2,10 @@
 
 ## 2.4.1 (unreleased)
 
+### Improvements
+
+- Added experimental `DEVENV_RELOCATABLE_EVAL_CACHE=1`. The shell eval cache then hits when the same project is checked out at a different path, such as a CI checkout in a new directory for each job. On a hit at a new path, devenv copies only the store paths that hold the project root into `.devenv/relocated/` and rewrites them, instead of evaluating again.
+
 ### Bug Fixes
 
 - `devenv shell` no longer reloads in an endless loop, and configurations that read the project directory (such as `lib.fileset.fromSource ./.`) no longer rebuild on every run because of files devenv writes under `.devenv/`. Changes to files in `.devenv/state/` still trigger a reload.
