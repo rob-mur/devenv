@@ -132,37 +132,31 @@
                   staticComponents.nix-cli // { libs = staticComponents.nix-everything.libs; }
                 else
                   let
-                    staticComponents =
-                      (prev.nixComponents2.overrideScope (
-                        _finalScope: prevScope: {
-                          # TEMP for the startup measurement only: S3 doesn't affect
-                          # startup (static archives resolve at link time), and
-                          # aws-crt-cpp is a CMake dep with no .pc, so keeping S3
-                          # needs the aws-c-* stack linked explicitly. Re-enable S3
-                          # and link the aws libs once the startup win is confirmed.
-                          nix-store = prevScope.nix-store.override { withAWS = false; };
-                        }
-                      )).overrideAllMesonComponents
-                        (
-                          _finalAttrs: prevAttrs: {
-                            mesonFlags = (prevAttrs.mesonFlags or [ ]) ++ [
-                              (prev.lib.mesonOption "default_library" "static")
-                            ];
-                            # A static lib's generated .pc lists its buildInputs under
-                            # Requires.private; propagate them so downstream components'
-                            # pkg-config lookups (and the final devenv link) resolve the
-                            # transitive deps (libblake3, boost, …).
-                            propagatedBuildInputs = (prevAttrs.propagatedBuildInputs or [ ]) ++ (prevAttrs.buildInputs or [ ]);
-                            # The fork enables LTO for release builds (packaging/components.nix)
-                            # but already disables it for `isStatic`, knowing LTO+static breaks.
-                            # default_library=static on a glibc stdenv doesn't set isStatic, so
-                            # it slips past and GCC 15 ICEs building nix-expr. Append after the
-                            # fork's snippet so b_lto=false wins. LTO doesn't affect startup.
-                            preConfigure = (prevAttrs.preConfigure or "") + ''
-                              appendToVar mesonFlags "-Db_lto=false"
-                            '';
-                          }
-                        );
+                    # S3/AWS stays on (the nix-store default): without it the
+                    # in-process store sends s3:// substituter requests unsigned,
+                    # and a private bucket answers 403. aws-crt-cpp is a CMake dep
+                    # with no .pc, so nix/crate-config.nix links the aws libs into
+                    # the devenv binary itself (awsLinkOpts).
+                    staticComponents = prev.nixComponents2.overrideAllMesonComponents (
+                      _finalAttrs: prevAttrs: {
+                        mesonFlags = (prevAttrs.mesonFlags or [ ]) ++ [
+                          (prev.lib.mesonOption "default_library" "static")
+                        ];
+                        # A static lib's generated .pc lists its buildInputs under
+                        # Requires.private; propagate them so downstream components'
+                        # pkg-config lookups (and the final devenv link) resolve the
+                        # transitive deps (libblake3, boost, …).
+                        propagatedBuildInputs = (prevAttrs.propagatedBuildInputs or [ ]) ++ (prevAttrs.buildInputs or [ ]);
+                        # The fork enables LTO for release builds (packaging/components.nix)
+                        # but already disables it for `isStatic`, knowing LTO+static breaks.
+                        # default_library=static on a glibc stdenv doesn't set isStatic, so
+                        # it slips past and GCC 15 ICEs building nix-expr. Append after the
+                        # fork's snippet so b_lto=false wins. LTO doesn't affect startup.
+                        preConfigure = (prevAttrs.preConfigure or "") + ''
+                          appendToVar mesonFlags "-Db_lto=false"
+                        '';
+                      }
+                    );
                   in
                   staticComponents.nix-cli // { libs = staticComponents.nix-everything.libs; };
               # Build nixd against the same nix components as devenv, otherwise

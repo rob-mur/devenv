@@ -112,6 +112,29 @@ let
   staticBoostLinkOpts =
     if stdenv.hostPlatform.isDarwin then darwinBoostLinkOpts else gnuBoostLinkOpts;
 
+  # The static libnixstore keeps S3/AWS on (flake.nix) on the dynamic build,
+  # so it references aws-crt-cpp and the aws-c-* C libraries. Those are CMake
+  # packages with no .pc, so pkg-config never puts them on the link line; link
+  # them here, after the archives that need them. Their lib dirs reach -L via
+  # the nix libs' propagated buildInputs. The static (musl) build turns AWS off.
+  awsLinkOpts =
+    lib.concatMap
+      (l: [
+        "-C"
+        "link-arg=-l${l}"
+      ])
+      (
+        lib.optionals (!stdenv.hostPlatform.isStatic) [
+          "aws-crt-cpp"
+          "aws-c-auth"
+          "aws-c-http"
+          "aws-c-io"
+          "aws-c-cal"
+          "aws-c-sdkutils"
+          "aws-c-common"
+        ]
+      );
+
   # Override for crates needing nix C libraries
   nixLibsOverride =
     attrs:
@@ -196,7 +219,8 @@ let
         ++ lib.optional stripReleaseBinaries "-C strip=symbols"
         ++ staticAllocLinkOpts
         ++ staticIconvLinkOpts
-        ++ staticBoostLinkOpts;
+        ++ staticBoostLinkOpts
+        ++ awsLinkOpts;
     }
     // staticPkgConfig;
 in
