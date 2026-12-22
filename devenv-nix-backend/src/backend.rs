@@ -730,7 +730,7 @@ impl NixCBackend {
         let started = std::time::Instant::now();
         let _guard = UmaskGuard::restrictive();
         let mut store = self.cnix_store.inner().clone();
-        let copied = crate::drv_cache::restore(&mut store, &paths.drv_path, &self.paths.dotfile)
+        let closure = crate::drv_cache::restore(&mut store, &paths.drv_path, &self.paths.dotfile)
             .to_miette()?;
         let drv = store.parse_store_path(&paths.drv_path).to_miette()?;
         store
@@ -756,7 +756,7 @@ impl NixCBackend {
             }
         }
         tracing::info!(
-            paths = copied,
+            paths = closure,
             ms = started.elapsed().as_millis() as u64,
             "Restored the cached shell from .devenv"
         );

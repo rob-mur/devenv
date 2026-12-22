@@ -7,9 +7,10 @@
 //!
 //! On a miss we copy the shell's derivation closure (its `.drv` files and the
 //! sources they use) into a binary cache folder, `.devenv/drv-cache`. On a hit
-//! whose `.drv` is missing, we copy back only the paths the store lacks, then
-//! build the shell from them. Any user may add these paths to the store:
-//! each one's name is the hash of its content.
+//! whose `.drv` is missing, we copy the closure back, then build the shell
+//! from it. The copy skips each path the store already holds as valid. Any
+//! user may add these paths to the store: each one's name is the hash of its
+//! content.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -146,24 +147,24 @@ pub fn save(store: &mut Store, drv_path: &str, dotfile: &Path) -> Result<usize> 
     Ok(order.len())
 }
 
-/// Copy back from `.devenv/drv-cache` the paths of the derivation closure of
-/// `drv_path` that the store lacks. Returns how many paths were copied.
+/// Copy back from `.devenv/drv-cache` the derivation closure of `drv_path`.
+/// Returns how many paths of the closure it went through.
+///
+/// It does not skip a path because its file is in the store: only the store
+/// knows whether that path is valid. In a local-overlay store, a path of the
+/// lower store has its file in the upper store's view, but the upper store's
+/// database does not list it until something asks the store about it. A path
+/// copied after it that refers to it then fails to register. So each path is
+/// handed to `copy_path`. Nix skips a path the store holds as valid, and an
+/// overlay store first records a path of its lower store as valid.
 pub fn restore(store: &mut Store, drv_path: &str, dotfile: &Path) -> Result<usize> {
     let dir = cache_dir(dotfile);
     if !narinfo(&dir, base(drv_path)).exists() {
         bail!("{drv_path} is not in the derivation cache");
     }
     let storedir = format!("{}/", store.get_storedir()?);
-    let mut have = |b: &str| -> Result<bool> {
-        let p = store.parse_store_path(&format!("{storedir}{b}"))?;
-        Ok(Path::new(&store.real_path(&p)?).exists())
-    };
 
-    // A path in the store has all its references there too, so stop there.
     let order = post_order(&[base(drv_path).to_owned()], |b| {
-        if have(b)? {
-            return Ok(None);
-        }
         let info = fs::read_to_string(narinfo(&dir, b))
             .with_context(|| format!("{b} is not in the derivation cache"))?;
         Ok(Some(
@@ -212,5 +213,50 @@ mod tests {
         ]);
         let order = post_order(&s(&["top"]), |p| Ok((p != "have").then(|| s(&graph[p])))).unwrap();
         assert_eq!(order, s(&["leaf", "mid", "top"]));
+    }
+    /// A path whose file is in the store but that the store does not hold as
+    /// valid, as a lower-store path looks from an overlay store. Restore must
+    /// still register it, or the `.drv` that refers to it fails to register.
+    #[cfg(feature = "test-nix-store")]
+    #[test]
+    fn restores_a_reference_whose_file_is_present_but_not_valid() {
+        use std::process::Command;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = |n: &str| tmp.path().join(n);
+        let uri = |n: &str| format!("local?root={}", root(n).display());
+        let nix = |args: &[&str]| {
+            let out = Command::new("nix-instantiate").args(args).output().unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        fs::write(root("src.txt"), "source").unwrap();
+        let expr = format!(
+            r#"derivation {{ name = "d"; system = "x"; builder = "/bin/sh"; src = {}; }}"#,
+            root("src.txt").display()
+        );
+        let drv = nix(&["--store", &uri("from"), "--expr", &expr]);
+
+        let dotfile = root("dotfile");
+        let mut from = Store::open(Some(&uri("from")), []).unwrap();
+        assert_eq!(save(&mut from, &drv, &dotfile).unwrap(), 2);
+
+        // Put the source's file in the target store, without registering it.
+        let src = fs::read_dir(root("from/nix/store"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .find(|n| n.ends_with("-src.txt"))
+            .unwrap();
+        fs::create_dir_all(root("to/nix/store")).unwrap();
+        let mut to = Store::open(Some(&uri("to")), []).unwrap();
+        fs::write(root("to/nix/store").join(&src), "source").unwrap();
+
+        assert_eq!(restore(&mut to, &drv, &dotfile).unwrap(), 2);
+        let drv = to.parse_store_path(&drv).unwrap();
+        to.derivation_from_store_path(&drv).unwrap();
     }
 }
