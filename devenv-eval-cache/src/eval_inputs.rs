@@ -147,13 +147,19 @@ fn hash_directory(path: &std::path::Path, recursive: bool) -> Result<String, io:
             std::io::Error::other(format!("Failed to compute directory content hash: {e}"))
         })
     } else {
-        let mut paths: Vec<String> = std::fs::read_dir(path)?
-            .filter_map(Result::ok)
-            .map(|entry| entry.path().to_string_lossy().to_string())
-            .collect();
-        paths.sort();
-        Ok(compute_string_hash(&paths.join("\n")))
+        hash_directory_listing(path)
     }
+}
+
+/// Hash a directory's entry names. Only names, not full paths, so the hash
+/// stays the same when the project moves (`DEVENV_RELOCATABLE_EVAL_CACHE=1`).
+fn hash_directory_listing(path: &Path) -> Result<String, io::Error> {
+    let mut names: Vec<String> = std::fs::read_dir(path)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    Ok(compute_string_hash(&names.join("\n")))
 }
 
 /// Description of an environment variable input dependency.
@@ -191,12 +197,7 @@ impl EnvInputDesc {
 /// Directories hash their immediate entry names; files hash their contents.
 fn compute_path_hash(path: &Path, is_directory: bool) -> io::Result<String> {
     if is_directory {
-        let mut paths: Vec<String> = std::fs::read_dir(path)?
-            .filter_map(Result::ok)
-            .map(|entry| entry.path().to_string_lossy().to_string())
-            .collect();
-        paths.sort();
-        Ok(compute_string_hash(&paths.join("\n")))
+        hash_directory_listing(path)
     } else {
         compute_file_hash(path)
             .map_err(|e| io::Error::other(format!("Failed to compute file hash: {e}")))
@@ -649,5 +650,24 @@ mod tests {
 
         // SAFETY: Remove the process-unique variable created by this test.
         unsafe { std::env::remove_var(name) };
+    }
+
+    #[test]
+    fn directory_listing_hash_is_the_same_at_any_path() {
+        let first = TempDir::with_prefix("listing_first").unwrap();
+        let second = TempDir::with_prefix("listing_second").unwrap();
+        for dir in [&first, &second] {
+            File::create(dir.path().join("a.yml")).unwrap();
+            std::fs::create_dir(dir.path().join("sub")).unwrap();
+        }
+
+        let at_first = FileInputDesc::new(first.path().to_path_buf(), SystemTime::now(), false)
+            .unwrap()
+            .content_hash;
+        let at_second = FileInputDesc::new(second.path().to_path_buf(), SystemTime::now(), false)
+            .unwrap()
+            .content_hash;
+
+        assert_eq!(at_first, at_second);
     }
 }

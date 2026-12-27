@@ -9,6 +9,7 @@
 
 ### Bug Fixes
 
+- With `DEVENV_RELOCATABLE_EVAL_CACHE=1`, a shell whose evaluation lists a project directory (`builtins.readDir`) now hits the eval cache at a new project path. The hash of a directory listing held each entry's full path, so it changed with the path, and devenv evaluated again.
 - devenv signs its requests to `s3://` substituters again. The Nix built into the devenv binary was built without AWS auth, so a private bucket answered every request with 403 and devenv built the paths it should have substituted.
 - `devenv shell` no longer reloads in an endless loop, and configurations that read the project directory (such as `lib.fileset.fromSource ./.`) no longer rebuild on every run because of files devenv writes under `.devenv/`. Changes to files in `.devenv/state/` still trigger a reload.
 
