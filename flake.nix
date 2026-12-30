@@ -97,6 +97,10 @@
             inputs.nix.overlays.internal
             (final: prev: {
               inherit (inputs.cachix.packages.${system}) cachix;
+              # Each patch says in its header what it fixes and when to drop it.
+              nixComponents2 = prev.nixComponents2.appendPatches [
+                ./nix/patches/nix-16506-local-overlay-copy-up-path-info.patch
+              ];
               # [static-link-spike] Build the Nix C++/C-API libraries with
               # default_library=static so they link *into* the devenv binary
               # instead of as ~14 shared objects. This removes the Nix cluster
@@ -114,7 +118,7 @@
                 # On glibc, rebuild them static ourselves (the Tier 1 override).
                 if prev.stdenv.hostPlatform.isStatic then
                   let
-                    staticComponents = prev.nixComponents2.overrideScope (
+                    staticComponents = final.nixComponents2.overrideScope (
                       _finalScope: prevScope: {
                         nix-store = prevScope.nix-store.override (
                           {
@@ -137,7 +141,7 @@
                     # and a private bucket answers 403. aws-crt-cpp is a CMake dep
                     # with no .pc, so nix/crate-config.nix links the aws libs into
                     # the devenv binary itself (awsLinkOpts).
-                    staticComponents = prev.nixComponents2.overrideAllMesonComponents (
+                    staticComponents = final.nixComponents2.overrideAllMesonComponents (
                       _finalAttrs: prevAttrs: {
                         mesonFlags = (prevAttrs.mesonFlags or [ ]) ++ [
                           (prev.lib.mesonOption "default_library" "static")

@@ -1,0 +1,97 @@
+LocalOverlayStore: Copy up lower store objects in queryPathInfoUncached()
+
+https://github.com/NixOS/nix/pull/16506, by Eelco Dolstra, unchanged.
+
+Without it, a local-overlay store answers a path info query from the lower
+store and does not register the path in the upper database. Nix caches the
+answer and then takes the path as valid, so a later derivation that refers to
+the path fails to register: "path '/nix/store/...-source' is not valid".
+
+Remove when the Nix that devenv pins has this change.
+
+diff --git a/src/libstore/include/nix/store/local-overlay-store.hh b/src/libstore/include/nix/store/local-overlay-store.hh
+index 2a17bd326056..53c04d921773 100644
+--- a/src/libstore/include/nix/store/local-overlay-store.hh
++++ b/src/libstore/include/nix/store/local-overlay-store.hh
+@@ -142,6 +142,11 @@ private:
+ 
+     /**
+      * Check lower store if upper DB does not have.
++     *
++     * In addition, copy up metadata for lower store objects (and their
++     * closure). (I.e. Optimistically cache in the upper DB.) The
++     * returned info is the upper store's own, so that its DB id is
++     * the upper DB's.
+      */
+     void queryPathInfoUncached(
+         const StorePath & path, Callback<std::shared_ptr<const ValidPathInfo>> callback) noexcept override;
+@@ -154,6 +159,12 @@ private:
+      */
+     bool isValidPathUncached(const StorePath & path) override;
+ 
++    /**
++     * Register a lower store object (and its closure) in the upper
++     * DB.
++     */
++    void registerLowerPath(const ValidPathInfo & info);
++
+     /**
+      * Check the lower store and upper DB.
+      */
+diff --git a/src/libstore/local-overlay-store.cc b/src/libstore/local-overlay-store.cc
+index d3b0ccc77a73..4527cbfd0143 100644
+--- a/src/libstore/local-overlay-store.cc
++++ b/src/libstore/local-overlay-store.cc
+@@ -104,16 +104,32 @@ void LocalOverlayStore::queryPathInfoUncached(
+                 return callbackPtr->rethrow();
+             }
+             // If we don't have it, check lower store
+-            lowerStore->queryPathInfo(path, {[path, callbackPtr](std::future<ref<const ValidPathInfo>> fut) {
++            lowerStore->queryPathInfo(path, {[this, path, callbackPtr](std::future<ref<const ValidPathInfo>> fut) {
+                                           try {
+-                                              (*callbackPtr)(fut.get().get_ptr());
++                                              /* Copy the lower store object up into the
++                                                 upper DB, so that subsequent queries (such
++                                                 as derivation output lookups) find it there,
++                                                 and so that we return an info whose DB id
++                                                 belongs to the upper DB rather than the
++                                                 lower one. */
++                                              registerLowerPath(*fut.get());
+                                           } catch (...) {
+                                               return callbackPtr->rethrow();
+                                           }
++                                          LocalStore::queryPathInfoUncached(path, std::move(*callbackPtr));
+                                       }});
+         }});
+ }
+ 
++void LocalOverlayStore::registerLowerPath(const ValidPathInfo & info)
++{
++    // recur on references, syncing entire closure.
++    for (auto & r : info.references)
++        if (r != info.path)
++            isValidPath(r);
++    LocalStore::registerValidPath(info);
++}
++
+ void LocalOverlayStore::queryRealisationUncached(
+     const DrvOutput & drvOutput, Callback<std::shared_ptr<const UnkeyedRealisation>> callback) noexcept
+ {
+@@ -146,15 +162,9 @@ bool LocalOverlayStore::isValidPathUncached(const StorePath & path)
+     if (res)
+         return res;
+     res = lowerStore->isValidPath(path);
+-    if (res) {
++    if (res)
+         // Get path info from lower store so upper DB genuinely has it.
+-        auto p = lowerStore->queryPathInfo(path);
+-        // recur on references, syncing entire closure.
+-        for (auto & r : p->references)
+-            if (r != path)
+-                isValidPath(r);
+-        LocalStore::registerValidPath(*p);
+-    }
++        registerLowerPath(*lowerStore->queryPathInfo(path));
+     return res;
+ }
+ 

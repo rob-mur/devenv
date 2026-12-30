@@ -11,6 +11,7 @@
 
 - With `DEVENV_RELOCATABLE_EVAL_CACHE=1`, a shell whose evaluation lists a project directory (`builtins.readDir`) now hits the eval cache at a new project path. The hash of a directory listing held each entry's full path, so it changed with the path, and devenv evaluated again.
 - devenv signs its requests to `s3://` substituters again. The Nix built into the devenv binary was built without AWS auth, so a private bucket answered every request with 403 and devenv built the paths it should have substituted.
+- On a `local-overlay` store, a shell that references a flake input no longer fails with `path '/nix/store/…-source' is not valid`. When Nix read a file of an input that was already in the lower store, it never registered the input in the job's own store. devenv now carries the fix from NixOS/nix#16506.
 - `devenv shell` no longer reloads in an endless loop, and configurations that read the project directory (such as `lib.fileset.fromSource ./.`) no longer rebuild on every run because of files devenv writes under `.devenv/`. Changes to files in `.devenv/state/` still trigger a reload.
 
 ## 2.4.0 (2026-09-24)
